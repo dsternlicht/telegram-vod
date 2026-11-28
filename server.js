@@ -1,0 +1,268 @@
+require("dotenv").config();
+const os = require("os");
+const path = require("path");
+const express = require("express");
+const { createClient, loadSession } = require("./lib/telegram");
+const { scan, loadCache, saveCache } = require("./lib/catalog");
+const { DownloadManager } = require("./lib/downloads");
+const { ThumbService } = require("./lib/thumbs");
+const { announce } = require("./lib/mdns");
+
+// The Telegram channel to read: its @username, t.me link, or numeric id (see README).
+const CHANNEL_ID = (process.env.TG_CHANNEL_ID || "").trim();
+const PORT = Number(process.env.PORT || 8888);
+const HOST = process.env.HOST || "0.0.0.0";
+// Friendly address on the home Wi-Fi: http://poketv.local:PORT (set LOCAL_NAME= empty to turn off)
+const LOCAL_NAME = process.env.LOCAL_NAME ?? "poketv";
+
+let client;
+let channel;
+let catalog = loadCache();
+let byId = new Map();
+let scanning = null;
+let downloads;
+let thumbs;
+
+function indexCatalog() {
+  byId = new Map((catalog ? catalog.raw : []).map((e) => [e.id, e]));
+}
+
+async function refreshCatalog() {
+  if (scanning) return scanning;
+  scanning = (async () => {
+    console.log(catalog ? "Checking the channel for new episodes…" : "Scanning the channel for episodes (first run)…");
+    catalog = await scan(client, channel, catalog);
+    saveCache(catalog);
+    indexCatalog();
+    const eps = catalog.seasons.reduce((n, s) => n + s.episodes.length, 0);
+    console.log(`Catalog: ${catalog.seasons.length} seasons, ${eps} episodes, ${catalog.extras.length} other videos`);
+  })().finally(() => (scanning = null));
+  return scanning;
+}
+
+async function resolveChannel() {
+  // Accept "@name", "name", "https://t.me/name" or a numeric id like -1001234567890.
+  let id = CHANNEL_ID.replace(/^https?:\/\/t\.me\//, "").replace(/^@/, "");
+  if (/^-?\d+$/.test(id)) {
+    // Numeric ids only resolve once the channel is in the session's cache, which the dialog list fills.
+    await client.getDialogs({ limit: 500 });
+  }
+  return client.getEntity(id);
+}
+
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, "public")));
+
+app.get("/api/catalog", async (req, res) => {
+  if (!catalog) await refreshCatalog().catch(() => {});
+  if (!catalog) return res.status(503).json({ error: "Catalog not ready" });
+  res.json({ title: channel?.title, updatedAt: catalog.updatedAt, seasons: catalog.seasons, extras: catalog.extras });
+});
+
+app.post("/api/catalog/refresh", async (req, res) => {
+  try {
+    await refreshCatalog();
+    res.json({ ok: true, updatedAt: catalog.updatedAt });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Start downloading an episode. `keep` lists other episode ids to keep (the prefetched next episode);
+// anything else on disk is deleted.
+app.post("/api/episodes/:id/prepare", async (req, res) => {
+  const entry = byId.get(Number(req.params.id));
+  if (!entry) return res.status(404).json({ error: "Unknown episode" });
+  const keep = (req.body?.keep || []).map(Number).filter((id) => byId.has(id));
+  try {
+    const d = await downloads.prepare(entry, keep);
+    res.json(d.status());
+  } catch (e) {
+    console.error(e);
+    res.status(502).json({ error: e.message });
+  }
+});
+
+// Episode preview image (generated on first request, then cached).
+app.get("/api/episodes/:id/thumb", async (req, res) => {
+  const entry = byId.get(Number(req.params.id));
+  const file = entry && (await thumbs.get(entry));
+  if (!file) return res.status(404).end();
+  res.set("Cache-Control", "public, max-age=31536000, immutable").sendFile(file);
+});
+
+// Byte ranges straight from Telegram, used only by ffmpeg on this machine to grab a preview frame.
+app.get("/api/episodes/:id/raw", (req, res) => {
+  const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
+  const entry = byId.get(Number(req.params.id));
+  if (!local || !entry) return res.status(404).end();
+  thumbs.serveRange(entry, req, res);
+});
+
+app.get("/api/episodes/:id/status", (req, res) => {
+  const d = downloads.get(Number(req.params.id));
+  if (!d) return res.status(404).json({ error: "Not downloading" });
+  res.json(d.status());
+});
+
+// Delete episode files. Called when an episode ends or the player closes (via sendBeacon, hence POST).
+app.post("/api/episodes/release", async (req, res) => {
+  const ids = req.body?.ids;
+  if (Array.isArray(ids)) for (const id of ids) await downloads.release(Number(id));
+  else await downloads.releaseAll();
+  res.json({ ok: true });
+});
+
+// Streams an episode with HTTP range support, waiting for chunks that are still downloading.
+app.get("/api/episodes/:id/video", async (req, res) => {
+  const id = Number(req.params.id);
+  const entry = byId.get(id);
+  if (!entry) return res.status(404).end();
+  let d = downloads.get(id);
+  if (!d) {
+    try {
+      d = await downloads.prepare(entry, [...downloads.active.keys()]);
+    } catch (e) {
+      return res.status(502).end();
+    }
+  }
+  d.lastAccess = Date.now();
+
+  const size = d.size;
+  let start = 0;
+  let end = size - 1;
+  const range = req.headers.range && /bytes=(\d*)-(\d*)/.exec(req.headers.range);
+  if (range) {
+    if (range[1] === "" && range[2] !== "") {
+      start = Math.max(0, size - Number(range[2]));
+    } else {
+      start = Number(range[1] || 0);
+      if (range[2] !== "") end = Math.min(Number(range[2]), size - 1);
+    }
+    if (start >= size || start > end) {
+      return res.status(416).set("Content-Range", `bytes */${size}`).end();
+    }
+    res.status(206).set("Content-Range", `bytes ${start}-${end}/${size}`);
+  }
+  res.set({
+    "Accept-Ranges": "bytes",
+    "Content-Length": String(end - start + 1),
+    "Content-Type": entry.mime.startsWith("video/") ? entry.mime : "video/mp4",
+    "Cache-Control": "no-store",
+  });
+
+  let closed = false;
+  req.on("close", () => (closed = true));
+  const STEP = 256 * 1024;
+  try {
+    for (let pos = start; pos <= end && !closed; pos += STEP) {
+      const last = Math.min(pos + STEP - 1, end);
+      await d.waitFor(pos, last);
+      if (closed) break;
+      d.lastAccess = Date.now();
+      const buf = await d.read(pos, last - pos + 1);
+      if (!res.write(buf)) await new Promise((r) => res.once("drain", r));
+    }
+    res.end();
+  } catch {
+    res.destroy();
+  }
+});
+
+function lanAddresses() {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((i) => i && i.family === "IPv4" && !i.internal)
+    .map((i) => i.address);
+}
+
+// The Mac's Bonjour name (e.g. My-MacBook.local): unlike the IP, it doesn't change.
+function localName() {
+  try {
+    if (process.platform === "darwin") {
+      return require("child_process")
+        .execSync("/usr/sbin/scutil --get LocalHostName", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+        .trim() + ".local";
+    }
+  } catch {}
+  const h = os.hostname();
+  return h && !h.includes(".") ? `${h}.local` : h;
+}
+
+// Fails fast (before touching Telegram) if the port is taken, usually by the background service.
+function ensurePortFree() {
+  return new Promise((resolve) => {
+    const probe = require("net").createServer();
+    probe.once("error", (e) => {
+      if (e.code !== "EADDRINUSE") return resolve();
+      console.log(`Port ${PORT} is already in use: the app is probably already running in the background.`);
+      const friendly = LOCAL_NAME ? `${LOCAL_NAME.replace(/\.local$/, "")}.local` : localName();
+      console.log(`  Open:   http://localhost:${PORT}   or   http://${friendly}:${PORT}`);
+      console.log("  Check:  npm run service:status");
+      console.log("  To run it here instead: npm run service:uninstall, then npm start");
+      process.exit(0);
+    });
+    probe.once("listening", () => probe.close(resolve));
+    probe.listen(PORT, HOST);
+  });
+}
+
+(async () => {
+  await ensurePortFree();
+  if (!CHANNEL_ID) {
+    console.error("Set TG_CHANNEL_ID in .env to the channel you want to watch (see README → Choose a channel).");
+    process.exit(1);
+  }
+  if (!loadSession()) {
+    console.error("Not logged in to Telegram yet. Run `npm run login` first.");
+    process.exit(1);
+  }
+  client = createClient();
+  await client.connect();
+  if (!(await client.checkAuthorization())) {
+    console.error("The saved Telegram session is no longer valid. Run `npm run login` again.");
+    process.exit(1);
+  }
+  try {
+    channel = await resolveChannel();
+  } catch (e) {
+    console.error(`Couldn't open the channel "${CHANNEL_ID}": ${e.message}`);
+    console.error("Make sure the account you logged in with has joined it (see README → Choose a channel).");
+    process.exit(1);
+  }
+  console.log(`Channel: ${channel.title}`);
+  indexCatalog();
+  downloads = new DownloadManager(client, channel);
+  await downloads.init();
+  thumbs = new ThumbService(client, channel, PORT);
+
+  const lan = HOST !== "127.0.0.1" && HOST !== "localhost";
+  const mdns = lan ? announce(LOCAL_NAME, PORT) : { stop() {} };
+  app.listen(PORT, HOST, () => {
+    console.log(`\nReady!`);
+    console.log(`  this computer:      http://localhost:${PORT}`);
+    if (lan) {
+      if (mdns.host) console.log(`  iPad / other PCs:   http://${mdns.host}:${PORT}`);
+      const name = localName();
+      if (name) console.log(`  (or:               http://${name}:${PORT})`);
+      for (const ip of lanAddresses()) console.log(`  (or by IP:          http://${ip}:${PORT})`);
+    }
+    console.log("");
+  });
+  // New episodes get picked up in the background on every start.
+  refreshCatalog().catch((e) => console.error("Catalog scan failed:", e.message));
+
+  const shutdown = async () => {
+    console.log("\nCleaning up downloaded episodes…");
+    mdns.stop();
+    await downloads.releaseAll().catch(() => {});
+    await client.disconnect().catch(() => {});
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
