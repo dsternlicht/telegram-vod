@@ -4,6 +4,12 @@ A kid-friendly, Netflix-style player for a video series posted in a Telegram cha
 kids could watch Pokémon (Hebrew dub) on an iPad and a Windows PC, with big buttons, their place
 saved, and nothing stored on disk.
 
+![Home screen: continue watching, with episode previews](docs/home.jpg)
+
+| Pick a season and an episode | Poké Ball loader while the episode starts |
+|---|---|
+| ![Season bubbles and episode grid, with watched marks and progress](docs/seasons.jpg) | ![Loading screen with a wobbling Poké Ball](docs/loader.jpg) |
+
 - **Browse by season.** Big, colorful season bubbles and episode cards, with preview frames taken
   from each episode.
 - **Watch right away.** An episode starts playing about a second after it's tapped, while the rest
