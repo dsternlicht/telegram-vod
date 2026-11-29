@@ -24,6 +24,9 @@ at home. Episodes stream straight from Telegram and nothing is kept on disk.
 - **Themes and languages.** It comes with `cinema` (dark and quiet) and `kids` (big, bright buttons
   and a bouncing-ball loader) themes, in English and Hebrew, right-to-left included. You can add your
   own theme in a folder.
+- **Settings per device.** Each device can pick its own theme, language and season grouping behind a
+  press-and-hold lock, so kids don't change it by accident. The kids' iPad can be `kids` in Hebrew
+  while your laptop is `cinema` in English.
 
 It runs on your own computer, and any device on your home Wi-Fi can open it.
 
@@ -127,6 +130,19 @@ address, which `npm start` prints.
 
 Progress is saved separately in each browser, so every device keeps its own place.
 
+### Settings on each device
+
+Tap ⚙ in the top bar, then **press and hold** the button until the circle fills (about 1.5 seconds).
+A quick tap does nothing, so kids can't change things by accident. You can pick:
+
+- **Look:** any theme in `themes/` or `my-themes/`, plus the one in `.env`.
+- **Language:** any file in `locales/`.
+- **Group into seasons:** on, or off for one list in posting order.
+
+The choice is saved in that browser only (`localStorage`). Devices that haven't picked anything use the
+defaults from `.env`, and "Back to defaults" returns to them. The Telegram keys, channel and other
+`.env` settings aren't in this screen, because anyone on your Wi-Fi can open the app.
+
 ## Seasons and episodes
 
 Telegram VOD looks for the season and episode in each video's file name, then in its caption:
@@ -219,10 +235,10 @@ my-themes/space/
 | `TG_API_ID`       |                | Telegram API id                                                          |
 | `TG_API_HASH`     |                | Telegram API hash                                                        |
 | `TG_CHANNEL_ID`   |                | The channel to watch                                                     |
-| `THEME`           | `cinema`       | `cinema`, `kids`, or a path to your own theme folder                     |
-| `LOCALE`          | theme's / `en` | Interface language: `en`, `he`, or any file in `locales/`                |
+| `THEME`           | `cinema`       | Default look: `cinema`, `kids`, or a path to your own theme folder       |
+| `LOCALE`          | theme's / `en` | Default language: `en`, `he`, or any file in `locales/`                  |
 | `APP_TITLE`       | `Telegram VOD` | Name in the top bar, browser tab and home screen icon                    |
-| `SEASONS`         | `auto`         | `off` shows every video in one list                                      |
+| `SEASONS`         | `auto`         | Default grouping: `off` shows every video in one list                   |
 | `EPISODE_PATTERN` |                | Your own season/episode regular expression (two groups)                  |
 | `PORT`            | `8888`         | Web app port                                                             |
 | `HOST`            | `0.0.0.0`      | `0.0.0.0` = any device on your Wi-Fi, `127.0.0.1` = this computer only  |
@@ -243,7 +259,9 @@ my-themes/space/
   fetches only the bytes it needs, a few MB rather than the whole file. The frames are cached as
   small JPEGs in `data/thumbs`.
 - **Look and text.** The server builds the page from the theme and the language when it's requested,
-  so the right text and direction are there from the first paint.
+  so the right text and direction are there from the first paint. A device's own choice lives in
+  `localStorage`. A few lines at the top of the page copy it into a cookie, which is the only way the
+  server can see it, and reload once if the two ever differ.
 - **Progress.** Saved in the browser's `localStorage`. There's no database and no accounts.
 
 ## License

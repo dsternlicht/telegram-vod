@@ -587,5 +587,126 @@
     )
   );
 
+  // ---------- settings (saved on this device only) ----------
+  // The choice is stored in localStorage. The small script at the top of index.html copies it into a cookie
+  // so the server builds the page in this look; saving just stores it and reloads.
+  const SETTINGS_KEY = "tvod.settings";
+  const HOLD_MS = 1500;
+  let settingsData = null;
+  let holdTimer = null;
+
+  async function openSettings() {
+    $("settings").hidden = false;
+    $("holdGate").hidden = false;
+    $("settingsForm").hidden = true;
+    document.body.style.overflow = "hidden";
+    $("holdBtn").focus();
+    try {
+      settingsData = await (await fetch("/api/settings")).json();
+    } catch {
+      settingsData = null;
+    }
+  }
+
+  function closeSettings() {
+    cancelHold();
+    $("settings").hidden = true;
+    document.body.style.overflow = "";
+  }
+
+  // Grown-ups hold the button until the ring fills; a tap does nothing.
+  function startHold(e) {
+    e.preventDefault();
+    cancelHold();
+    $("holdBtn").classList.add("holding");
+    holdTimer = setTimeout(() => {
+      $("holdBtn").classList.remove("holding");
+      showSettingsForm();
+    }, HOLD_MS);
+  }
+  function cancelHold() {
+    clearTimeout(holdTimer);
+    $("holdBtn").classList.remove("holding");
+  }
+
+  function option(type, name, value, checked, label) {
+    const wrap = document.createElement("label");
+    wrap.className = `${type}-option`;
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    input.value = value;
+    input.checked = checked;
+    wrap.append(input, label);
+    return wrap;
+  }
+
+  function showSettingsForm() {
+    if (!settingsData) return closeSettings();
+    const { themes, locales, defaults, current } = settingsData;
+    const dflt = ` <em>(${t("settingsDefault")})</em>`;
+    $("themeOptions").replaceChildren(
+      ...themes.map((th) => {
+        const card = document.createElement("span");
+        card.className = "theme-card";
+        const swatch = document.createElement("span");
+        swatch.className = "theme-swatch";
+        swatch.style.background = th.color;
+        swatch.textContent = th.logo;
+        const name = document.createElement("span");
+        name.className = "theme-name";
+        name.textContent = th.name;
+        if (th.id === defaults.theme) name.insertAdjacentHTML("beforeend", dflt);
+        card.append(swatch, name);
+        return option("theme", "theme", th.id, th.id === current.theme, card);
+      })
+    );
+    $("localeOptions").replaceChildren(
+      ...locales.map((l) => {
+        const text = document.createElement("span");
+        text.textContent = l.name;
+        text.dir = l.dir;
+        return option("chip", "locale", l.code, l.code === current.locale, text);
+      })
+    );
+    $("seasonsToggle").checked = current.seasons;
+    $("holdGate").hidden = true;
+    $("settingsForm").hidden = false;
+    $("settingsForm").querySelector("input:checked")?.focus();
+  }
+
+  function applySettings(value) {
+    try {
+      if (value) localStorage.setItem(SETTINGS_KEY, JSON.stringify(value));
+      else localStorage.removeItem(SETTINGS_KEY);
+    } catch {}
+    location.reload(); // the script in <head> syncs the cookie, then the server sends the new look
+  }
+
+  $("settingsBtn").onclick = openSettings;
+  $("settingsClose").onclick = closeSettings;
+  $("settings").addEventListener("click", (e) => e.target === $("settings") && closeSettings());
+  $("holdBtn").addEventListener("pointerdown", startHold);
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => $("holdBtn").addEventListener(ev, cancelHold));
+  $("holdBtn").addEventListener("contextmenu", (e) => e.preventDefault()); // long-press menu on tablets
+  // Keyboard: hold Enter or Space.
+  $("holdBtn").addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && !e.repeat) startHold(e);
+  });
+  $("holdBtn").addEventListener("keyup", cancelHold);
+  $("settingsForm").onsubmit = (e) => {
+    e.preventDefault();
+    const form = $("settingsForm");
+    applySettings({
+      theme: form.querySelector("input[name=theme]:checked")?.value,
+      locale: form.querySelector("input[name=locale]:checked")?.value,
+      seasons: $("seasonsToggle").checked,
+    });
+  };
+  $("settingsReset").onclick = () => applySettings(null);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("settings").hidden) closeSettings();
+  });
+
   loadCatalog();
 })();

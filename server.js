@@ -4,7 +4,7 @@ const path = require("path");
 const express = require("express");
 const { createClient, loadSession } = require("./lib/telegram");
 const { scan, loadCache, saveCache, organize } = require("./lib/catalog");
-const { loadConfig } = require("./lib/config");
+const { createLooks } = require("./lib/config");
 const { renderPage, renderManifest, renderThemeCss } = require("./lib/page");
 const { DownloadManager } = require("./lib/downloads");
 const { ThumbService } = require("./lib/thumbs");
@@ -17,20 +17,36 @@ const HOST = process.env.HOST || "0.0.0.0";
 // Friendly address on the home Wi-Fi: http://telegramvod.local:PORT (set LOCAL_NAME= empty to turn off)
 const LOCAL_NAME = process.env.LOCAL_NAME ?? "telegramvod";
 
-// Theme, language and how videos are grouped (see README → Themes and languages).
-let config;
+// Theme, language and how videos are grouped (see README → Themes and languages). .env sets the defaults;
+// each device can pick its own in the settings screen.
+let looks;
 try {
-  config = loadConfig();
+  looks = createLooks();
 } catch (e) {
   console.error(e.message);
   process.exit(1);
 }
-const manifest = renderManifest(config);
+const config = looks.get(); // the defaults
+
+// The device's choice from the settings screen. It lives in the browser's localStorage, and the page copies
+// it into this cookie so the server can build the page in the right look before anything is shown.
+const SETTINGS_COOKIE = "tvod";
+function choiceOf(req) {
+  const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${SETTINGS_COOKIE}=([^;]*)`));
+  if (!m) return undefined;
+  try {
+    const v = JSON.parse(decodeURIComponent(m[1]));
+    return v && typeof v === "object" ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const lookFor = (req) => looks.get(choiceOf(req));
 
 let client;
 let channel;
 let catalog = loadCache();
-let view = null; // the catalog grouped into seasons / other videos, as the web app shows it
+let views = null; // the catalog as the web app shows it: { true: grouped into seasons, false: one list }
 let byId = new Map();
 let scanning = null;
 let downloads;
@@ -38,7 +54,12 @@ let thumbs;
 
 function indexCatalog() {
   byId = new Map((catalog ? catalog.raw : []).map((e) => [e.id, e]));
-  view = catalog ? organize(catalog.raw, { seasons: config.seasons, pattern: config.episodePattern }) : null;
+  views = catalog
+    ? {
+        true: organize(catalog.raw, { seasons: true, pattern: config.episodePattern }),
+        false: organize(catalog.raw, { seasons: false }),
+      }
+    : null;
 }
 
 async function refreshCatalog() {
@@ -48,6 +69,7 @@ async function refreshCatalog() {
     catalog = await scan(client, channel, catalog);
     saveCache(catalog);
     indexCatalog();
+    const view = views.true;
     const eps = view.seasons.reduce((n, s) => n + s.episodes.length, 0);
     console.log(`Catalog: ${view.seasons.length} seasons, ${eps} episodes, ${view.extras.length} other videos`);
   })().finally(() => (scanning = null));
@@ -68,18 +90,47 @@ const app = express();
 app.use(express.json());
 // The page and manifest come from the theme and locale; the theme's own files are served under /theme.
 // Both are built on every request (they're small), so edits to a theme show up on reload.
-const sendPage = (req, res) => res.type("html").set("Cache-Control", "no-cache").send(renderPage(config));
+// Everything here depends on the device's look, so caches must not mix devices up.
+const fresh = (res) => res.set({ "Cache-Control": "no-cache", Vary: "Cookie" });
+const sendPage = (req, res) => fresh(res).type("html").send(renderPage(lookFor(req)));
 app.get(["/", "/index.html"], sendPage);
-app.get("/manifest.webmanifest", (req, res) => res.type("application/manifest+json").send(manifest));
-app.get("/theme/theme.css", (req, res) => res.type("css").set("Cache-Control", "no-cache").send(renderThemeCss(config)));
-// Other theme files (images, fonts): the theme's own folder first, then the theme it extends.
-for (const dir of config.themeDirs) app.use("/theme", express.static(dir, { index: false }));
-if (config.theme.icons) app.use("/icons", express.static(config.theme.icons));
+app.get("/manifest.webmanifest", (req, res) =>
+  fresh(res).type("application/manifest+json").send(renderManifest(lookFor(req)))
+);
+app.get("/theme/theme.css", (req, res) => fresh(res).type("css").send(renderThemeCss(lookFor(req))));
+// Other theme files (images, fonts) and icons: the theme's own folder first, then the ones it extends,
+// then the defaults in public/.
+const statics = new Map();
+const serveFrom = (dir) => {
+  if (!statics.has(dir)) statics.set(dir, express.static(dir, { index: false }));
+  return statics.get(dir);
+};
+const serveChain = (dirsOf) => (req, res, next) => {
+  const dirs = dirsOf(lookFor(req));
+  res.set("Vary", "Cookie");
+  let i = 0;
+  const step = () => (i < dirs.length ? serveFrom(dirs[i++])(req, res, step) : next());
+  step();
+};
+app.use("/theme", serveChain((look) => look.themeDirs));
+app.use("/icons", serveChain((look) => (look.theme.icons ? [look.theme.icons] : [])));
+
+// What the settings screen can offer.
+app.get("/api/settings", (req, res) => {
+  const look = lookFor(req);
+  res.json({
+    themes: looks.themes,
+    locales: looks.locales,
+    defaults: { ...looks.defaults, locale: looks.defaults.locale || config.locale },
+    current: { theme: look.themeName, locale: look.locale, seasons: look.seasons },
+  });
+});
 app.use(express.static(path.join(__dirname, "public"), { index: false }));
 
 app.get("/api/catalog", async (req, res) => {
   if (!catalog) await refreshCatalog().catch(() => {});
   if (!catalog) return res.status(503).json({ error: "Catalog not ready" });
+  const view = views[lookFor(req).seasons];
   res.json({ channel: channel?.title, updatedAt: catalog.updatedAt, seasons: view.seasons, extras: view.extras });
 });
 
