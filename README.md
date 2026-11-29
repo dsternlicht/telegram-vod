@@ -35,7 +35,7 @@ It runs on your own computer, and any device on your home Wi-Fi can open it.
 - **A Telegram account** that has joined the channel.
 - **ffmpeg** (optional) for episode previews: `brew install ffmpeg` (macOS), `winget install ffmpeg`
   (Windows), or `apt install ffmpeg` (Linux). Without it, the cards show colored episode numbers.
-- **macOS** for the background service and the `telegram-vod.local` address. On Windows or Linux,
+- **macOS** for the background service and the `telegramvod.local` address. On Windows or Linux,
   `npm start` works, and the other devices use the computer's IP address.
 
 ## Setup
@@ -97,7 +97,7 @@ npm start
 ```
 Ready!
   this computer:      http://localhost:8888
-  iPad / other PCs:   http://telegram-vod.local:8888
+  iPad / other PCs:   http://telegramvod.local:8888
 ```
 
 The first start reads the whole channel, which takes about a minute for around 800 videos. After
@@ -116,10 +116,14 @@ The computer has to be awake while you watch.
 
 ## On the other devices
 
-- **iPad / iPhone:** open `http://telegram-vod.local:8888` in Safari, then Share → **Add to Home
+- **iPad / iPhone:** open `http://telegramvod.local:8888` in Safari, then Share → **Add to Home
   Screen**. It gets its own icon and opens full screen like an app.
 - **Windows / Mac:** open the address in Chrome or Edge, then drag it to the desktop for a
   shortcut. Esc closes the player.
+
+To use a different address, set `LOCAL_NAME` in `.env`: `LOCAL_NAME=kidstv` gives
+`http://kidstv.local:8888`. The `.local` address works on macOS; on other systems, use the computer's IP
+address, which `npm start` prints.
 
 Progress is saved separately in each browser, so every device keeps its own place.
 
@@ -222,7 +226,7 @@ my-themes/space/
 | `EPISODE_PATTERN` |                | Your own season/episode regular expression (two groups)                  |
 | `PORT`            | `8888`         | Web app port                                                             |
 | `HOST`            | `0.0.0.0`      | `0.0.0.0` = any device on your Wi-Fi, `127.0.0.1` = this computer only  |
-| `LOCAL_NAME`      | `telegram-vod` | macOS: the `<name>.local` address to announce (empty = off)              |
+| `LOCAL_NAME`      | `telegramvod`  | macOS: the `<name>.local` address to announce, e.g. `kidstv` (empty = off) |
 
 ## How it works
 
