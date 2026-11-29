@@ -1,6 +1,7 @@
 {
   "lang": "he",
   "dir": "rtl",
+  "languageName": "עברית",
   "appTitle": "Telegram VOD",
   "refresh": "חפש פרקים חדשים",
   "loading": "טוען את כל הפרקים…",
@@ -35,6 +36,21 @@
   "removeProgress": "הסרה מההתקדמות",
   "removed": "{title} הוסר",
   "undo": "ביטול",
-  "loaderMessages": ["מכינים את הפרק…", "עוד רגע…"],
-  "loaderDone": ""
+  "loaderMessages": [
+    "מכינים את הפרק…",
+    "עוד רגע…"
+  ],
+  "loaderDone": "",
+  "settings": "הגדרות",
+  "settingsHold": "לחיצה ארוכה לפתיחת ההגדרות",
+  "settingsHoldHint": "להורים: המשיכו ללחוץ עד שהעיגול מתמלא.",
+  "settingsTheme": "עיצוב",
+  "settingsLanguage": "שפה",
+  "settingsSeasons": "חלוקה לעונות",
+  "settingsSeasonsHint": "כשזה כבוי, כל הסרטונים מופיעים ברשימה אחת לפי סדר הפרסום.",
+  "settingsDevice": "ההגדרות נשמרות במכשיר הזה בלבד.",
+  "settingsSave": "שמירה",
+  "settingsCancel": "ביטול",
+  "settingsReset": "חזרה לברירת המחדל",
+  "settingsDefault": "ברירת מחדל"
 }

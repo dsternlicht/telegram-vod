@@ -4,6 +4,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <script>
+    // This device's settings live in localStorage ("tvod.settings"). The server can't read that, so they're
+    // copied into a cookie and the page reloads once, before anything shows, whenever the two differ.
+    (function () {
+      try {
+        var want = localStorage.getItem("tvod.settings");
+        var m = document.cookie.match(/(?:^|;\s*)tvod=([^;]*)/);
+        var have = m ? decodeURIComponent(m[1]) : null;
+        if (want === have) return sessionStorage.removeItem("tvod.sync");
+        if (sessionStorage.getItem("tvod.sync")) return; // cookies blocked: don't reload forever
+        sessionStorage.setItem("tvod.sync", "1");
+        document.cookie = want
+          ? "tvod=" + encodeURIComponent(want) + "; path=/; max-age=31536000; samesite=lax"
+          : "tvod=; path=/; max-age=0";
+        location.reload();
+      } catch (e) {}
+    })();
+  </script>
   <meta name="theme-color" content="{{color}}" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -21,7 +39,10 @@
 <body>
   <header class="topbar">
     <div class="logo"><span class="logo-mark">{{logo}}</span><span class="logo-text">{{title}}</span></div>
-    <button class="icon-btn" id="refreshBtn" title="{{t.refresh}}" aria-label="{{t.refresh}}">↻</button>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="refreshBtn" title="{{t.refresh}}" aria-label="{{t.refresh}}">↻</button>
+      <button class="icon-btn" id="settingsBtn" title="{{t.settings}}" aria-label="{{t.settings}}">⚙︎</button>
+    </div>
   </header>
 
   <main id="app">
@@ -89,6 +110,47 @@
     <div class="player-error" id="playerError" hidden>
       <p>{{t.loadError}}</p>
       <button class="play-btn" id="retryBtn">{{t.retry}}</button>
+    </div>
+  </div>
+
+  <!-- Settings: a long press first, so kids don't change things by accident -->
+  <div class="sheet" id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
+    <div class="sheet-panel">
+      <div class="sheet-head">
+        <h2 id="settingsTitle">{{t.settings}}</h2>
+        <button class="icon-btn" id="settingsClose" aria-label="{{t.settingsCancel}}">✕</button>
+      </div>
+
+      <div class="hold-gate" id="holdGate">
+        <button class="hold-btn" id="holdBtn" aria-describedby="holdHint">
+          <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="hold-track" cx="50" cy="50" r="44" /><circle class="hold-fill" cx="50" cy="50" r="44" pathLength="100" /></svg>
+          <span>⚙︎</span>
+        </button>
+        <p class="hold-label">{{t.settingsHold}}</p>
+        <p class="hold-hint" id="holdHint">{{t.settingsHoldHint}}</p>
+      </div>
+
+      <form class="settings-form" id="settingsForm" hidden>
+        <fieldset>
+          <legend>{{t.settingsTheme}}</legend>
+          <div class="theme-options" id="themeOptions"></div>
+        </fieldset>
+        <fieldset>
+          <legend>{{t.settingsLanguage}}</legend>
+          <div class="chip-options" id="localeOptions"></div>
+        </fieldset>
+        <fieldset>
+          <label class="switch-row">
+            <span><b>{{t.settingsSeasons}}</b><small>{{t.settingsSeasonsHint}}</small></span>
+            <input type="checkbox" id="seasonsToggle" role="switch" />
+          </label>
+        </fieldset>
+        <p class="settings-note">{{t.settingsDevice}}</p>
+        <div class="sheet-actions">
+          <button type="button" class="link-btn" id="settingsReset">{{t.settingsReset}}</button>
+          <button type="submit" class="play-btn">{{t.settingsSave}}</button>
+        </div>
+      </form>
     </div>
   </div>
 
