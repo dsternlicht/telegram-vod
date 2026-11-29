@@ -14,8 +14,8 @@ const { announce } = require("./lib/mdns");
 const CHANNEL_ID = (process.env.TG_CHANNEL_ID || "").trim();
 const PORT = Number(process.env.PORT || 8888);
 const HOST = process.env.HOST || "0.0.0.0";
-// Friendly address on the home Wi-Fi: http://telegram-vod.local:PORT (set LOCAL_NAME= empty to turn off)
-const LOCAL_NAME = process.env.LOCAL_NAME ?? "telegram-vod";
+// Friendly address on the home Wi-Fi: http://telegramvod.local:PORT (set LOCAL_NAME= empty to turn off)
+const LOCAL_NAME = process.env.LOCAL_NAME ?? "telegramvod";
 
 // Theme, language and how videos are grouped (see README → Themes and languages).
 let config;
