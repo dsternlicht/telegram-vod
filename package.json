@@ -1,8 +1,8 @@
 {
-  "name": "poketv",
+  "name": "telegram-vod",
   "private": true,
   "version": "1.0.0",
-  "description": "A kid-friendly, Netflix-style player for video series posted in a Telegram channel. Streams episodes on demand and deletes them after watching.",
+  "description": "Turn a Telegram channel into a themed, Netflix-style video library on your home network. Streams episodes on demand and deletes them after watching.",
   "main": "server.js",
   "scripts": {
     "login": "node login.js",
@@ -27,6 +27,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/dsternlicht/poketv.git"
+    "url": "https://github.com/dsternlicht/telegram-vod.git"
   }
 }

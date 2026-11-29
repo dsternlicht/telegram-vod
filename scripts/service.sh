@@ -5,16 +5,20 @@
 #   npm run service:status     is it running?
 #   npm run service:logs       follow the log
 set -euo pipefail
-LABEL="local.poketv"
+LABEL="local.telegram-vod"
+OLD_LABEL="local.poketv" # earlier name (PokeTV)
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-LOG="$HOME/Library/Logs/poketv.log"
+LOG="$HOME/Library/Logs/telegram-vod.log"
 NODE="$(command -v node)"
 DOMAIN="gui/$(id -u)"
 
 case "${1:-}" in
   install)
     [ -f "$DIR/.session" ] || { echo "Log in first: npm run login"; exit 1; }
+    # Replace a service installed under the old name, so two copies don't fight over the port.
+    launchctl bootout "$DOMAIN/$OLD_LABEL" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/$OLD_LABEL.plist"
     mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
     cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

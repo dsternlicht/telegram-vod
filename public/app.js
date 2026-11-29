@@ -1,7 +1,17 @@
-// Kid-friendly episode browser + player. All viewing progress lives in localStorage.
+// Episode browser + player. All viewing progress lives in localStorage.
+// Text comes from window.APP_CONFIG, which the server builds from the locale and theme.
 (() => {
   const $ = (id) => document.getElementById(id);
-  const STORE = "pokemonTV.v1";
+  const CONFIG = window.APP_CONFIG || { strings: {} };
+  const STRINGS = CONFIG.strings;
+  // t("season", { season: 3 }) → "Season 3". With n = 1, "<key>One" is used when the locale has it.
+  const t = (key, vars = {}) => {
+    const text = vars.n === 1 && STRINGS[`${key}One`] != null ? STRINGS[`${key}One`] : STRINGS[key] ?? key;
+    return String(text).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+  };
+  const rtl = CONFIG.dir === "rtl";
+  const STORE = "tvod.v1";
+  const LEGACY_STORE = "pokemonTV.v1"; // saved by earlier versions (PokeTV)
 
   // ---------- persisted state ----------
   // progress: { [key]: { t: seconds, d: duration, w: watched, u: updatedAt } }
@@ -9,7 +19,8 @@
   const saved = load();
   function load() {
     try {
-      return { progress: {}, season: null, ...JSON.parse(localStorage.getItem(STORE) || "{}") };
+      const raw = localStorage.getItem(STORE) ?? localStorage.getItem(LEGACY_STORE);
+      return { progress: {}, season: null, ...JSON.parse(raw || "{}") };
     } catch {
       return { progress: {}, season: null };
     }
@@ -26,13 +37,12 @@
   let order = []; // every playable item in watch order
   const keyOf = (ep) => (ep.season != null ? `s${ep.season}e${ep.episode}` : `m${ep.id}`);
   const prog = (ep) => saved.progress[keyOf(ep)];
+  // Each season gets its own color. Themes turn the hue into a background (see --hue in base.css).
   const seasonHue = (s) => (s * 47 + 200) % 360;
-  const artBg = (ep) => {
-    const h = ep.season != null ? seasonHue(ep.season) : 320;
-    return `linear-gradient(135deg, hsl(${h} 80% 58%), hsl(${(h + 40) % 360} 75% 38%))`;
-  };
+  const hueOf = (ep) => (ep.season != null ? seasonHue(ep.season) : 320);
   const titleOf = (ep) =>
-    ep.season != null ? `עונה ${ep.season} · פרק ${epNum(ep)}` : cleanName(ep.name);
+    ep.season != null ? t("seasonEpisode", { season: ep.season, episode: epNum(ep) }) : cleanName(ep.name);
+  const minutes = (sec) => t("minutes", { n: Math.max(1, Math.round(sec / 60)) });
   const epNum = (ep) => ep.number ?? ep.episode;
   const cleanName = (n) => n.replace(/\.(mp4|mkv|m4v|webm|mov|avi)$/i, "").replace(/[_.]+/g, " ");
 
@@ -48,7 +58,7 @@
         order = [...seasons.flatMap((s) => s.episodes), ...extras];
         break;
       } catch {
-        $("loadingText").textContent = "עוד רגע… מחפש את כל הפרקים";
+        $("loadingText").textContent = t("loadingSlow");
         await new Promise((r) => setTimeout(r, Math.min(2000 * (attempt + 1), 8000)));
       }
     }
@@ -84,20 +94,20 @@
     let ep, label, eyebrow;
     if (!last) {
       ep = order[0];
-      eyebrow = "בואו נתחיל!";
-      label = "התחילו לצפות";
+      eyebrow = t("heroStartEyebrow");
+      label = t("heroStartLabel");
     } else if (last.p.w) {
       ep = nextOf(last.ep) || last.ep;
-      eyebrow = "הפרק הבא שלכם";
-      label = "צפו עכשיו";
+      eyebrow = t("heroNextEyebrow");
+      label = t("heroNextLabel");
     } else {
       ep = last.ep;
-      eyebrow = "ממשיכים לצפות";
-      label = "המשך";
+      eyebrow = t("heroResumeEyebrow");
+      label = t("heroResumeLabel");
     }
     const p = prog(ep);
     $("hero").hidden = false;
-    $("heroArt").style.background = artBg(ep);
+    $("heroArt").style.setProperty("--hue", hueOf(ep));
     $("heroNumber").textContent = ep.season != null ? epNum(ep) : "🎬";
     setThumb($("heroArt"), ep);
     $("heroEyebrow").textContent = eyebrow;
@@ -105,7 +115,11 @@
     const pct = p && !p.w && p.d ? Math.min(100, (p.t / p.d) * 100) : 0;
     $("heroProgressWrap").hidden = !pct;
     $("heroProgress").style.width = `${pct}%`;
-    $("heroMeta").textContent = pct ? `נשארו עוד ${Math.max(1, Math.ceil((p.d - p.t) / 60))} דקות` : ep.duration ? `${Math.round(ep.duration / 60)} דקות` : "";
+    $("heroMeta").textContent = pct
+      ? t("minutesLeft", { n: Math.max(1, Math.ceil((p.d - p.t) / 60)) })
+      : ep.duration
+        ? minutes(ep.duration)
+        : "";
     $("heroPlayLabel").textContent = label;
     $("heroPlay").onclick = () => play(ep);
   }
@@ -141,12 +155,13 @@
         const { watched, total } = seasonStats(s);
         const b = document.createElement("button");
         b.className = "season-chip" + (s === active ? " active" : "");
-        const h = seasonHue(s.season);
-        b.style.background = `linear-gradient(135deg, hsl(${h} 80% 60%), hsl(${(h + 40) % 360} 75% 40%))`;
-        b.setAttribute("aria-label", `עונה ${s.season}`);
-        const deg = Math.round((watched / total) * 360);
-        b.innerHTML = `${s.season}<small>${watched === total ? "✓ הכל" : `${total} פרקים`}</small>
-          <span class="ring" style="background: conic-gradient(var(--green) ${deg}deg, transparent 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 0); mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 0)"></span>`;
+        b.style.setProperty("--hue", seasonHue(s.season));
+        b.style.setProperty("--done", `${Math.round((watched / total) * 360)}deg`); // for a ring
+        b.style.setProperty("--done-pct", `${Math.round((watched / total) * 100)}%`); // for a bar
+        b.setAttribute("aria-label", t("season", { season: s.season }));
+        b.innerHTML = `<span class="season-num">${s.season}</span><small>${
+          watched === total ? t("allWatched") : t("episodeCount", { n: total })
+        }</small><span class="ring"></span>`;
         b.onclick = () => {
           saved.season = s.season;
           persist();
@@ -173,12 +188,14 @@
     $("episodesRow").hidden = !s;
     if (!s) return;
     const { watched, total } = seasonStats(s);
-    $("episodesTitle").textContent = `עונה ${s.season} · ראיתם ${watched} מתוך ${total}`;
+    $("episodesTitle").textContent = t("seasonProgress", { season: s.season, watched, total });
     $("episodeGrid").replaceChildren(...s.episodes.map(episodeCard));
   }
 
   function renderExtras() {
     $("extrasRow").hidden = !extras.length;
+    // Without seasons, "other videos" is everything.
+    $("extrasTitle").textContent = seasons.length ? t("extrasRow") : t("allVideosRow");
     $("extrasGrid").replaceChildren(...extras.map(episodeCard));
   }
 
@@ -192,21 +209,28 @@
     b.tabIndex = 0;
     b.setAttribute("aria-label", titleOf(ep));
     const big = ep.season != null ? epNum(ep) : "🎬";
-    const sub = ep.season != null ? `עונה ${ep.season}` : ep.duration ? `${Math.round(ep.duration / 60)} דקות` : "";
-    const name = ep.season != null ? `פרק ${epNum(ep)}` : cleanName(ep.name);
+    const sub = ep.season != null ? t("season", { season: ep.season }) : ep.duration ? minutes(ep.duration) : "";
+    const name = ep.season != null ? t("episode", { episode: epNum(ep) }) : cleanName(ep.name);
     b.innerHTML = `
-      <div class="ep-art" style="background:${artBg(ep)}">
-        ${p?.w ? '<span class="badge">✓ ראינו</span>' : ""}
+      <div class="ep-art" style="--hue:${hueOf(ep)}">
+        ${p?.w ? '<span class="badge"></span>' : ""}
         <span class="num">${big}</span>
         <span class="play-hover">▶</span>
       </div>
-      ${p ? '<button class="ep-remove" aria-label="הסרה מההתקדמות" title="הסרה מההתקדמות">✕</button>' : ""}
+      ${p ? '<button class="ep-remove">✕</button>' : ""}
       <div class="ep-body">
         <div class="ep-title"></div>
         <div class="ep-sub">${sub}</div>
         ${pct ? `<div class="ep-progress"><div style="width:${pct}%"></div></div>` : ""}
       </div>`;
     b.querySelector(".ep-title").textContent = name;
+    const badge = b.querySelector(".badge");
+    if (badge) badge.textContent = t("watchedBadge");
+    const remove = b.querySelector(".ep-remove");
+    if (remove) {
+      remove.title = t("removeProgress");
+      remove.setAttribute("aria-label", t("removeProgress"));
+    }
     setThumb(b.querySelector(".ep-art"), ep);
     b.onclick = () => play(ep);
     b.onkeydown = (e) => {
@@ -233,7 +257,7 @@
     delete saved.progress[key];
     persist();
     render();
-    $("toastText").textContent = `${titleOf(ep)} הוסר`;
+    $("toastText").textContent = t("removed", { title: titleOf(ep) });
     $("toast").hidden = false;
     $("toastUndo").onclick = () => {
       saved.progress[key] = before;
@@ -321,7 +345,7 @@
     video.dataset.resume = resumeAt;
     // Calling play() right inside the click keeps autoplay-with-sound allowed on phones/tablets.
     video.play().catch(() => {});
-    pokeControls();
+    wakeControls();
     clearInterval(statusTimer);
     statusTimer = setInterval(pollStatus, 800);
     enterFullscreen();
@@ -353,19 +377,14 @@
   }
 
   // ---------- loader ----------
-  const LOADER_MESSAGES = [
-    "זורקים פוקדור…",
-    "פיקאצ'ו, בחרתי בך! ⚡",
-    "עוד רגע… כמעט נתפס!",
-    "מכינים פופקורן 🍿",
-    "קוראים לכל הפוקימונים…",
-    "תופסים את הפרק!",
-  ];
+  // Messages rotate while a video starts. Themes can replace them (theme.json → strings).
+  const LOADER_MESSAGES = [].concat(STRINGS.loaderMessages || []).filter(Boolean);
+  if (!LOADER_MESSAGES.length) LOADER_MESSAGES.push("");
   let msgTimer = null;
   let waitTimer = null;
   let hideTimer = null;
 
-  // Full-screen loader when an episode starts: a wobbling Poké Ball, the episode title, fun messages.
+  // Full-screen loader when an episode starts: the theme's animation, the episode title, rotating messages.
   function startLoader(ep) {
     const el = $("playerLoading");
     clearTimeout(hideTimer);
@@ -377,7 +396,7 @@
     let i = 0;
     setMsg(LOADER_MESSAGES[0]);
     clearInterval(msgTimer);
-    // One message per wobble cycle of the ball.
+    // A new message every 2.4 s (themes time their loader animations to this).
     msgTimer = setInterval(() => setMsg(LOADER_MESSAGES[++i % LOADER_MESSAGES.length]), 2400);
   }
 
@@ -395,14 +414,14 @@
     setControls(true);
     const el = $("playerLoading");
     if (el.hidden) return;
-    // "Caught!": the ball pops, stars burst out, then the loader fades away.
-    if (!el.classList.contains("compact")) setMsg("נתפס! ✨");
+    // "done" lets the theme play a finishing animation before the loader fades away.
+    if (!el.classList.contains("compact") && STRINGS.loaderDone) setMsg(STRINGS.loaderDone);
     el.classList.add("done");
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => (el.hidden = true), 700);
   }
 
-  // Short hiccups in the middle of an episode only get a small bolt, and only if they last a moment.
+  // Short hiccups in the middle of an episode only get a small spinner, and only if they last a moment.
   function bufferingLoader() {
     if (!$("playerLoading").hidden) return;
     clearTimeout(waitTimer);
@@ -526,17 +545,17 @@
 
   // Hide the top bar while the video plays undisturbed.
   let idleTimer;
-  function pokeControls() {
+  function wakeControls() {
     $("playerTop").classList.remove("idle");
     clearTimeout(idleTimer);
     // Only fade the top bar (with its ✕) while the episode is actually playing, never during loading.
     idleTimer = setTimeout(() => {
       if (!video.paused && $("playerLoading").hidden) $("playerTop").classList.add("idle");
-      else if (!$("player").hidden) pokeControls();
+      else if (!$("player").hidden) wakeControls();
     }, 3000);
   }
-  ["mousemove", "touchstart", "click"].forEach((ev) => $("player").addEventListener(ev, pokeControls, { passive: true }));
-  video.addEventListener("pause", pokeControls);
+  ["mousemove", "touchstart", "click"].forEach((ev) => $("player").addEventListener(ev, wakeControls, { passive: true }));
+  video.addEventListener("pause", wakeControls);
 
   window.addEventListener("pagehide", () => {
     saveProgress(true);
@@ -561,7 +580,7 @@
       (e) => {
         if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || row.scrollWidth <= row.clientWidth) return;
         const before = row.scrollLeft;
-        row.scrollLeft -= e.deltaY; // rows run right-to-left
+        row.scrollLeft += rtl ? -e.deltaY : e.deltaY; // right-to-left rows scroll the other way
         if (row.scrollLeft !== before) e.preventDefault();
       },
       { passive: false }

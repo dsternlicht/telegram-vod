@@ -3,7 +3,9 @@ const os = require("os");
 const path = require("path");
 const express = require("express");
 const { createClient, loadSession } = require("./lib/telegram");
-const { scan, loadCache, saveCache } = require("./lib/catalog");
+const { scan, loadCache, saveCache, organize } = require("./lib/catalog");
+const { loadConfig } = require("./lib/config");
+const { renderPage, renderManifest, renderThemeCss } = require("./lib/page");
 const { DownloadManager } = require("./lib/downloads");
 const { ThumbService } = require("./lib/thumbs");
 const { announce } = require("./lib/mdns");
@@ -12,12 +14,23 @@ const { announce } = require("./lib/mdns");
 const CHANNEL_ID = (process.env.TG_CHANNEL_ID || "").trim();
 const PORT = Number(process.env.PORT || 8888);
 const HOST = process.env.HOST || "0.0.0.0";
-// Friendly address on the home Wi-Fi: http://poketv.local:PORT (set LOCAL_NAME= empty to turn off)
-const LOCAL_NAME = process.env.LOCAL_NAME ?? "poketv";
+// Friendly address on the home Wi-Fi: http://telegram-vod.local:PORT (set LOCAL_NAME= empty to turn off)
+const LOCAL_NAME = process.env.LOCAL_NAME ?? "telegram-vod";
+
+// Theme, language and how videos are grouped (see README → Themes and languages).
+let config;
+try {
+  config = loadConfig();
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
+}
+const manifest = renderManifest(config);
 
 let client;
 let channel;
 let catalog = loadCache();
+let view = null; // the catalog grouped into seasons / other videos, as the web app shows it
 let byId = new Map();
 let scanning = null;
 let downloads;
@@ -25,6 +38,7 @@ let thumbs;
 
 function indexCatalog() {
   byId = new Map((catalog ? catalog.raw : []).map((e) => [e.id, e]));
+  view = catalog ? organize(catalog.raw, { seasons: config.seasons, pattern: config.episodePattern }) : null;
 }
 
 async function refreshCatalog() {
@@ -34,8 +48,8 @@ async function refreshCatalog() {
     catalog = await scan(client, channel, catalog);
     saveCache(catalog);
     indexCatalog();
-    const eps = catalog.seasons.reduce((n, s) => n + s.episodes.length, 0);
-    console.log(`Catalog: ${catalog.seasons.length} seasons, ${eps} episodes, ${catalog.extras.length} other videos`);
+    const eps = view.seasons.reduce((n, s) => n + s.episodes.length, 0);
+    console.log(`Catalog: ${view.seasons.length} seasons, ${eps} episodes, ${view.extras.length} other videos`);
   })().finally(() => (scanning = null));
   return scanning;
 }
@@ -52,12 +66,21 @@ async function resolveChannel() {
 
 const app = express();
 app.use(express.json());
-app.use(express.static(path.join(__dirname, "public")));
+// The page and manifest come from the theme and locale; the theme's own files are served under /theme.
+// Both are built on every request (they're small), so edits to a theme show up on reload.
+const sendPage = (req, res) => res.type("html").set("Cache-Control", "no-cache").send(renderPage(config));
+app.get(["/", "/index.html"], sendPage);
+app.get("/manifest.webmanifest", (req, res) => res.type("application/manifest+json").send(manifest));
+app.get("/theme/theme.css", (req, res) => res.type("css").set("Cache-Control", "no-cache").send(renderThemeCss(config)));
+// Other theme files (images, fonts): the theme's own folder first, then the theme it extends.
+for (const dir of config.themeDirs) app.use("/theme", express.static(dir, { index: false }));
+if (config.theme.icons) app.use("/icons", express.static(config.theme.icons));
+app.use(express.static(path.join(__dirname, "public"), { index: false }));
 
 app.get("/api/catalog", async (req, res) => {
   if (!catalog) await refreshCatalog().catch(() => {});
   if (!catalog) return res.status(503).json({ error: "Catalog not ready" });
-  res.json({ title: channel?.title, updatedAt: catalog.updatedAt, seasons: catalog.seasons, extras: catalog.extras });
+  res.json({ channel: channel?.title, updatedAt: catalog.updatedAt, seasons: view.seasons, extras: view.extras });
 });
 
 app.post("/api/catalog/refresh", async (req, res) => {
@@ -232,13 +255,14 @@ function ensurePortFree() {
     process.exit(1);
   }
   console.log(`Channel: ${channel.title}`);
+  console.log(`Theme: ${config.theme.name} · language: ${config.locale}${config.seasons ? "" : " · seasons off"}`);
   indexCatalog();
   downloads = new DownloadManager(client, channel);
   await downloads.init();
   thumbs = new ThumbService(client, channel, PORT);
 
   const lan = HOST !== "127.0.0.1" && HOST !== "localhost";
-  const mdns = lan ? announce(LOCAL_NAME, PORT) : { stop() {} };
+  const mdns = lan ? announce(LOCAL_NAME, PORT, config.title) : { stop() {} };
   app.listen(PORT, HOST, () => {
     console.log(`\nReady!`);
     console.log(`  this computer:      http://localhost:${PORT}`);

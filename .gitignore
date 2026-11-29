@@ -9,3 +9,6 @@ data/
 node_modules/
 .DS_Store
 *.log
+
+# Your own themes (see README → Make your own theme)
+my-themes/
